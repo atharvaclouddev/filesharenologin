@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { deleteDriveItem, isGDriveEnabled } from "./gdrive.js";
 import {
   MAX_CLIPBOARD_CHARS,
   MAX_CLIPBOARD_ITEMS,
@@ -28,7 +29,8 @@ export class SessionRoom extends DurableObject {
         expires_at INTEGER NOT NULL,
         ttl_label TEXT NOT NULL,
         allow_guest_edits INTEGER NOT NULL,
-        creator_token_hash TEXT NOT NULL
+        creator_token_hash TEXT NOT NULL,
+        drive_folder_id TEXT NOT NULL DEFAULT ''
       );
       CREATE TABLE IF NOT EXISTS clipboard_items (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -54,7 +56,20 @@ export class SessionRoom extends DurableObject {
         data BLOB NOT NULL,
         PRIMARY KEY (file_name, chunk_idx)
       );
+      CREATE TABLE IF NOT EXISTS pending_uploads (
+        upload_id TEXT PRIMARY KEY,
+        file_name TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        storage_mode TEXT NOT NULL,
+        target_uri TEXT NOT NULL
+      );
     `);
+    try {
+      this.ctx.storage.sql.exec("ALTER TABLE room_meta ADD COLUMN drive_folder_id TEXT NOT NULL DEFAULT ''");
+    } catch {
+      // Column already exists
+    }
   }
 
   getMeta() {
@@ -77,6 +92,14 @@ export class SessionRoom extends DurableObject {
   async wipeAll(codeHint = null) {
     const meta = this.getMeta();
     const code = codeHint || meta?.code;
+
+    if (meta?.drive_folder_id && isGDriveEnabled(this.env)) {
+      try {
+        await deleteDriveItem(this.env, meta.drive_folder_id);
+      } catch (err) {
+        console.error("Google Drive cleanup error:", err);
+      }
+    }
 
     if (this.env.BUCKET && code) {
       try {
@@ -189,15 +212,16 @@ export class SessionRoom extends DurableObject {
 
       this.ctx.storage.sql.exec(
         `INSERT INTO room_meta (
-          id, code, created_at, created_at_display, expires_at, ttl_label, allow_guest_edits, creator_token_hash
-        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?)`,
+          id, code, created_at, created_at_display, expires_at, ttl_label, allow_guest_edits, creator_token_hash, drive_folder_id
+        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`,
         body.code,
         now,
         formatTimestamp(now),
         expiresAt,
         body.ttlLabel,
         body.allowGuestEdits ? 1 : 0,
-        body.creatorTokenHash
+        body.creatorTokenHash,
+        body.driveFolderId || ""
       );
 
       if (body.initialClipboard) {
@@ -240,20 +264,69 @@ export class SessionRoom extends DurableObject {
       const { filename } = await request.json();
       const allocatedName = this.allocateUniqueName(filename);
       const r2Key = `sessions/${meta.code}/files/${allocatedName}`;
-      return jsonResponse({ name: allocatedName, r2_key: r2Key });
+      return jsonResponse({
+        name: allocatedName,
+        r2_key: r2Key,
+        drive_folder_id: meta.drive_folder_id || "",
+      });
     }
 
-    // Commit R2 file metadata
+    if (request.method === "POST" && path === "/set-drive-folder") {
+      const { driveFolderId } = await request.json();
+      this.ctx.storage.sql.exec(
+        "UPDATE room_meta SET drive_folder_id = ? WHERE id = 1",
+        driveFolderId || ""
+      );
+      return jsonResponse({ ok: true });
+    }
+
+    // Store & inspect pending chunked upload (avoids trusting upload URLs from client)
+    if (request.method === "POST" && path === "/files/pending") {
+      if (!canEdit) {
+        return jsonResponse({ error: "This session is read-only for guests." }, 403);
+      }
+      const { upload_id, file_name, mime, size, storage_mode, target_uri } = await request.json();
+      this.ctx.storage.sql.exec(
+        `INSERT OR REPLACE INTO pending_uploads (upload_id, file_name, mime, size, storage_mode, target_uri)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        upload_id,
+        file_name,
+        mime,
+        size,
+        storage_mode,
+        target_uri
+      );
+      return jsonResponse({ ok: true });
+    }
+
+    if (request.method === "GET" && path === "/files/pending") {
+      const uploadId = url.searchParams.get("upload_id") || "";
+      const row = this.ctx.storage.sql
+        .exec("SELECT * FROM pending_uploads WHERE upload_id = ?", uploadId)
+        .toArray()[0];
+      if (!row) return jsonResponse({ error: "Upload session not found" }, 404);
+      return jsonResponse({ pending: row });
+    }
+
+    if (request.method === "DELETE" && path === "/files/pending") {
+      const uploadId = url.searchParams.get("upload_id") || "";
+      this.ctx.storage.sql.exec("DELETE FROM pending_uploads WHERE upload_id = ?", uploadId);
+      return jsonResponse({ ok: true });
+    }
+
+    // Commit R2 or Google Drive file metadata
     if (request.method === "POST" && path === "/files/commit") {
       if (!canEdit) {
         return jsonResponse({ error: "This session is read-only for guests." }, 403);
       }
-      const { name, r2_key, size, mime } = await request.json();
+      const { name, r2_key, size, mime, storage_mode } = await request.json();
+      const mode = storage_mode === "gdrive" ? "gdrive" : "r2";
       const now = Date.now();
       this.ctx.storage.sql.exec(
         `INSERT OR REPLACE INTO files_meta (name, storage_mode, r2_key, size, mime, modified, uploaded_at, chunk_count)
-         VALUES (?, 'r2', ?, ?, ?, ?, ?, 0)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
         name,
+        mode,
         r2_key,
         size,
         mime || guessMime(name),
@@ -339,6 +412,8 @@ export class SessionRoom extends DurableObject {
 
       return jsonResponse({
         success: true,
+        deleted_storage_mode: row.storage_mode,
+        deleted_key: row.r2_key,
         deleted_r2_key: row.storage_mode === "r2" ? row.r2_key : null,
         session: this.buildPayload(meta, isCreator),
       });

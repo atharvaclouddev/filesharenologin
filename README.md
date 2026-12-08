@@ -1,40 +1,39 @@
-# CodeShare (Cloudflare Workers Edition)
+# CodeShare (`filesharenologin`) — Cloudflare Workers Edition
 
-Loginless, 6-character code-protected file and clipboard sharing running 100% serverlessly on **Cloudflare Workers + Durable Objects (SQLite) + R2**.
+Loginless, 6-character code-protected file & clipboard sharing on **Cloudflare Workers + Durable Objects (SQLite)** with optional **15 GB Google Drive** storage.
 
-## Architecture
-- **Workers Static Assets (`public/`)**: Serves HTML, CSS, JS, and QR code generator from Cloudflare's edge CDN.
-- **Durable Objects SQLite (`SessionRoom`, `RateLimiter`)**: Strongly consistent room metadata, clipboard snippets, automatic TTL expiration alarms (`setAlarm`), and per-IP brute-force rate limiting (`CF-Connecting-IP`). Works on the **Workers Free Plan**.
-- **R2 Bucket (`codeshare-files`, optional)**: Streams file uploads & downloads with **automatic 10 MB multipart chunking** for files > 25 MB (bypassing Cloudflare's 100 MB request cap). If R2 is commented out in `wrangler.toml`, it automatically falls back to chunked Durable Object SQLite storage (up to 25 MB per file).
-- **Streaming `.zip` Export**: Pure JavaScript `STORE` ZIP `ReadableStream` (`src/zip.js`) with zero external runtime dependencies.
+## Storage Backends (Automatic Priority)
+1. **Google Drive (15 GB Free, Recommended when secrets are set):**
+   - Creates `CodeShare_Sessions/CodeShare_<CODE>/` when each session starts.
+   - Uploads files `> 8 MB` via **8 MB Resumable Upload chunks** (bypasses Cloudflare's 100 MB request cap).
+   - Permanently deletes the room's Google Drive folder (`DELETE` bypassing Trash) automatically when the session expires (`alarm()`) or when you click **End & Delete Room** so your 15 GB stays free.
+2. **Cloudflare R2 (`[[r2_buckets]]` if enabled in `wrangler.toml`):** Up to 5 GB per file via 10 MB multipart uploads.
+3. **Zero-Config Fallback (Durable Object SQLite):** Up to 25 MB per file stored in 1 MB SQLite chunks inside `SessionRoom` (no Google Drive or R2 setup needed).
 
-## Quick Setup & Deploy
+---
 
-1. **Install dependencies:**
+## Connect Your 15 GB Google Drive (5-Minute Setup)
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/), create a project (e.g., `codeshare`), and enable **Google Drive API**.
+2. Go to **Google Auth Platform → Audience** (or **OAuth consent screen**):
+   - Choose **External** → fill App Name & your email.
+   - Click **Publish App** (leave unverified — this stops Google from expiring your refresh token every 7 days).
+   - Add your email under Test users if keeping Testing mode.
+3. Go to **Clients → Create Client → Web application**:
+   - Under **Authorized redirect URIs**, add: `https://developers.google.com/oauthplayground`
+   - Copy your **Client ID** (`GDRIVE_CLIENT_ID`) and **Client Secret** (`GDRIVE_CLIENT_SECRET`).
+4. Open [OAuth 2.0 Playground](https://developers.google.com/oauthplayground/):
+   - Click the gear icon (top right) → check **Use your own OAuth credentials** → paste your Client ID & Client Secret.
+   - In Step 1, enter scope: `https://www.googleapis.com/auth/drive.file` *(restricts CodeShare strictly to folders/files it creates — never touches your personal files!)* → click **Authorize APIs**.
+   - In Step 2, click **Exchange authorization code for tokens** → copy the **Refresh token** (`GDRIVE_REFRESH_TOKEN`).
+5. Save the 3 secrets in Cloudflare (either via CLI or **Cloudflare Dashboard → Worker Settings → Variables and Secrets**):
    ```bash
    cd /home/weeknd/codeshare-worker
-   npm install
+   npx wrangler secret put GDRIVE_CLIENT_ID
+   npx wrangler secret put GDRIVE_CLIENT_SECRET
+   npx wrangler secret put GDRIVE_REFRESH_TOKEN
    ```
-
-2. **Log in to Cloudflare:**
+6. Deploy:
    ```bash
-   npx wrangler login
-   ```
-
-3. **Create the R2 bucket** *(recommended for large files; free 10 GB/month)*:
-   ```bash
-   npx wrangler r2 bucket create codeshare-files
-   ```
-   *(If you haven't activated R2 on your Cloudflare account and don't want to add a payment method yet, simply comment out the `[[r2_buckets]]` block in `wrangler.toml` — CodeShare will automatically use Durable Object SQLite storage for files up to 25 MB.)*
-
-4. **(Optional) Set a custom cookie signing secret:**
-   ```bash
-   npx wrangler secret put COOKIE_SECRET
-   ```
-   *(If skipped, CodeShare automatically generates and persists a cryptographic secret on first boot.)*
-
-5. **Run locally (`wrangler dev`) or Deploy (`wrangler deploy`):**
-   ```bash
-   npm run dev
    npm run deploy
    ```

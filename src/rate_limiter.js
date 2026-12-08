@@ -45,6 +45,30 @@ export class RateLimiter extends DurableObject {
       return jsonResponse({ secret: generated });
     }
 
+    if (request.method === "GET" && path === "/kv") {
+      const key = url.searchParams.get("k") || "";
+      if (!key) return jsonResponse({ value: null });
+      const row = this.ctx.storage.sql
+        .exec("SELECT v FROM sys_config WHERE k = ?", key)
+        .toArray()[0];
+      return jsonResponse({ value: row ? row.v : null });
+    }
+
+    if (request.method === "POST" && path === "/kv") {
+      const { k, v } = await request.json();
+      if (!k) return jsonResponse({ error: "Missing key" }, 400);
+      if (v === null || v === "") {
+        this.ctx.storage.sql.exec("DELETE FROM sys_config WHERE k = ?", k);
+      } else {
+        this.ctx.storage.sql.exec(
+          "INSERT OR REPLACE INTO sys_config (k, v) VALUES (?, ?)",
+          k,
+          String(v)
+        );
+      }
+      return jsonResponse({ ok: true });
+    }
+
     if (request.method === "POST" && path === "/check") {
       const { ip } = await request.json();
       const now = Date.now();

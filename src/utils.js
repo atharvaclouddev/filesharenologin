@@ -3,8 +3,10 @@ export const CODE_LENGTH = 6;
 export const MAX_CLIPBOARD_CHARS = 200_000;
 export const MAX_CLIPBOARD_ITEMS = 100;
 export const SQLITE_CHUNK_SIZE = 1024 * 1024; // 1 MB per chunk (< 2 MB DO limit)
-export const MAX_SQLITE_FILE_SIZE = 25 * 1024 * 1024; // 25 MB fallback cap when R2 is disabled
+export const MAX_SQLITE_FILE_SIZE = 25 * 1024 * 1024; // 25 MB fallback cap when Drive/R2 are disabled
 export const MAX_R2_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5 GB when R2 is enabled
+export const MAX_GDRIVE_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5 GB per file when Google Drive is enabled
+export const GDRIVE_CHUNK_SIZE = 8 * 1024 * 1024; // 8 MB (multiple of 256 KiB required by Google Drive API)
 
 export const TTL_OPTIONS = {
   "1h": 3600 * 1000,

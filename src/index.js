@@ -1,6 +1,17 @@
+import {
+  createEmptyDriveFile,
+  createSessionFolder,
+  deleteDriveItem,
+  initDriveResumableUpload,
+  isGDriveEnabled,
+  streamDriveFile,
+  uploadDriveChunk,
+} from "./gdrive.js";
 import { RateLimiter } from "./rate_limiter.js";
 import { SessionRoom } from "./session_room.js";
 import {
+  GDRIVE_CHUNK_SIZE,
+  MAX_GDRIVE_FILE_SIZE,
   MAX_R2_FILE_SIZE,
   MAX_SQLITE_FILE_SIZE,
   SQLITE_CHUNK_SIZE,
@@ -68,7 +79,49 @@ function makeSqliteFileStream(roomStub, fileName, chunkCount) {
   });
 }
 
-async function storeFileBytesToRoom(env, roomStub, creatorHeaders, allocatedName, r2Key, mime, bodyStream, contentLengthHeader) {
+async function ensureSessionDriveFolder(env, roomStub, code, existingFolderId) {
+  if (existingFolderId) return existingFolderId;
+  const folderId = await createSessionFolder(env, code);
+  await roomStub.fetch("https://do/set-drive-folder", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ driveFolderId: folderId }),
+  });
+  return folderId;
+}
+
+async function storeFileBytesToRoom(env, roomStub, code, driveFolderId, creatorHeaders, allocatedName, r2Key, mime, bodyStream, contentLengthHeader) {
+  if (isGDriveEnabled(env)) {
+    const size = Number(contentLengthHeader || 0);
+    if (size > MAX_GDRIVE_FILE_SIZE) {
+      return jsonResponse({ error: "File exceeds 5 GB upload limit." }, 413);
+    }
+    const folderId = await ensureSessionDriveFolder(env, roomStub, code, driveFolderId);
+    let driveFile;
+    if (size === 0) {
+      driveFile = await createEmptyDriveFile(env, folderId, allocatedName, mime);
+    } else {
+      const uploadUri = await initDriveResumableUpload(env, folderId, allocatedName, mime, size);
+      const uploaded = await uploadDriveChunk(uploadUri, bodyStream, 0, size, size);
+      if (!uploaded.done || !uploaded.file?.id) {
+        return jsonResponse({ error: "Google Drive upload did not finalize." }, 502);
+      }
+      driveFile = uploaded.file;
+    }
+
+    return roomStub.fetch("https://do/files/commit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...creatorHeaders },
+      body: JSON.stringify({
+        name: allocatedName,
+        r2_key: driveFile.id,
+        storage_mode: "gdrive",
+        size,
+        mime,
+      }),
+    });
+  }
+
   if (env.BUCKET) {
     const obj = await env.BUCKET.put(r2Key, bodyStream, {
       httpMetadata: { contentType: mime },
@@ -280,13 +333,29 @@ export default {
 
     // API Status
     if (request.method === "GET" && path === "/api/status") {
+      const hasDrive = isGDriveEnabled(env);
       const hasR2 = Boolean(env.BUCKET);
+      let storageBackend = "durable-object-sqlite";
+      let maxFileSize = MAX_SQLITE_FILE_SIZE;
+      let chunkThreshold = 25 * 1024 * 1024;
+      let chunkSize = 10 * 1024 * 1024;
+
+      if (hasDrive) {
+        storageBackend = "gdrive";
+        maxFileSize = MAX_GDRIVE_FILE_SIZE;
+        chunkThreshold = GDRIVE_CHUNK_SIZE;
+        chunkSize = GDRIVE_CHUNK_SIZE;
+      } else if (hasR2) {
+        storageBackend = "r2";
+        maxFileSize = MAX_R2_FILE_SIZE;
+      }
+
       return jsonResponse({
         runtime: "cloudflare-workers",
-        storage_backend: hasR2 ? "r2" : "durable-object-sqlite",
-        max_file_size: hasR2 ? MAX_R2_FILE_SIZE : MAX_SQLITE_FILE_SIZE,
-        multipart_threshold: 25 * 1024 * 1024,
-        multipart_chunk_size: 10 * 1024 * 1024,
+        storage_backend: storageBackend,
+        max_file_size: maxFileSize,
+        multipart_threshold: chunkThreshold,
+        multipart_chunk_size: chunkSize,
         public_base: url.origin,
       });
     }
@@ -348,8 +417,21 @@ export default {
         return jsonResponse({ error: "Could not allocate unique session code. Try again." }, 503);
       }
 
-      // Support multipart upload directly in POST /api/sessions if provided
       const creatorHeaders = { "X-Creator-Hash": creatorTokenHash };
+      let driveFolderId = "";
+      if (isGDriveEnabled(env)) {
+        try {
+          driveFolderId = await ensureSessionDriveFolder(env, roomStub, code, "");
+        } catch (err) {
+          await roomStub.fetch("https://do/destroy", {
+            method: "DELETE",
+            headers: creatorHeaders,
+          });
+          return jsonResponse({ error: err.message || "Could not create Google Drive folder." }, 502);
+        }
+      }
+
+      // Support multipart upload directly in POST /api/sessions if provided
       for (const file of formFiles) {
         const reserveRes = await roomStub.fetch("https://do/files/reserve", {
           method: "POST",
@@ -362,6 +444,8 @@ export default {
         const commitRes = await storeFileBytesToRoom(
           env,
           roomStub,
+          code,
+          driveFolderId,
           creatorHeaders,
           allocatedName,
           r2Key,
@@ -493,7 +577,7 @@ export default {
             headers: { "Content-Type": "application/json" },
           });
         }
-        const { name: allocatedName, r2_key: r2Key } = await reserveRes.json();
+        const { name: allocatedName, r2_key: r2Key, drive_folder_id: driveFolderId } = await reserveRes.json();
 
         if (!request.body) {
           return jsonResponse({ error: "Empty request body" }, 400);
@@ -502,6 +586,8 @@ export default {
         const commitRes = await storeFileBytesToRoom(
           env,
           roomStub,
+          code,
+          driveFolderId,
           creatorHeaders,
           allocatedName,
           r2Key,
@@ -515,14 +601,20 @@ export default {
         });
       }
 
-      // R2 Multipart Init: POST /api/sessions/:code/files/multipart/init
-      if (request.method === "POST" && subPath === "/files/multipart/init") {
-        if (!env.BUCKET) {
-          return jsonResponse({ error: "R2 bucket is required for multipart uploads." }, 400);
+      // Unified Chunked Upload Init (Google Drive resumable OR R2 multipart):
+      if (request.method === "POST" && (subPath === "/files/chunked/init" || subPath === "/files/multipart/init")) {
+        const hasDrive = isGDriveEnabled(env);
+        if (!hasDrive && !env.BUCKET) {
+          return jsonResponse({ error: "Google Drive or R2 is required for large chunked uploads." }, 400);
         }
         const body = await request.json().catch(() => ({}));
         const rawName = body.name || `file_${Date.now()}`;
         const mime = body.mime || guessMime(rawName);
+        const totalSize = Number(body.size || 0);
+        if (hasDrive && totalSize > MAX_GDRIVE_FILE_SIZE) {
+          return jsonResponse({ error: "File exceeds 5 GB limit." }, 413);
+        }
+
         const reserveRes = await roomStub.fetch("https://do/files/reserve", {
           method: "POST",
           headers: { "Content-Type": "application/json", ...creatorHeaders },
@@ -534,30 +626,109 @@ export default {
             headers: { "Content-Type": "application/json" },
           });
         }
-        const { name: allocatedName, r2_key: r2Key } = await reserveRes.json();
+        const { name: allocatedName, r2_key: r2Key, drive_folder_id: existingFolderId } = await reserveRes.json();
+
+        if (hasDrive) {
+          const folderId = await ensureSessionDriveFolder(env, roomStub, code, existingFolderId);
+          const uploadUri = await initDriveResumableUpload(env, folderId, allocatedName, mime, totalSize);
+          const uploadId = generateTokenHex(16);
+          await roomStub.fetch("https://do/files/pending", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...creatorHeaders },
+            body: JSON.stringify({
+              upload_id: uploadId,
+              file_name: allocatedName,
+              mime,
+              size: totalSize,
+              storage_mode: "gdrive",
+              target_uri: uploadUri,
+            }),
+          });
+          return jsonResponse({
+            name: allocatedName,
+            mime,
+            uploadId,
+            storage_mode: "gdrive",
+            chunkSize: GDRIVE_CHUNK_SIZE,
+          });
+        }
+
         const upload = await env.BUCKET.createMultipartUpload(r2Key, {
           httpMetadata: { contentType: mime },
+        });
+        await roomStub.fetch("https://do/files/pending", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...creatorHeaders },
+          body: JSON.stringify({
+            upload_id: upload.uploadId,
+            file_name: allocatedName,
+            mime,
+            size: totalSize,
+            storage_mode: "r2",
+            target_uri: r2Key,
+          }),
         });
         return jsonResponse({
           name: allocatedName,
           r2_key: r2Key,
           mime,
           uploadId: upload.uploadId,
+          storage_mode: "r2",
+          chunkSize: 10 * 1024 * 1024,
         });
       }
 
-      // R2 Multipart Part: PUT /api/sessions/:code/files/multipart/part
-      if (request.method === "PUT" && subPath === "/files/multipart/part") {
+      // Unified Chunked Upload Part:
+      if (request.method === "PUT" && (subPath === "/files/chunked/part" || subPath === "/files/multipart/part")) {
+        const uploadId = url.searchParams.get("uploadId") || "";
+        if (!uploadId) {
+          return jsonResponse({ error: "Missing uploadId" }, 400);
+        }
+        const pendRes = await roomStub.fetch(
+          `https://do/files/pending?upload_id=${encodeURIComponent(uploadId)}`
+        );
+        if (!pendRes.ok) {
+          return jsonResponse({ error: "Upload session not found or expired" }, 404);
+        }
+        const { pending } = await pendRes.json();
+
+        if (pending.storage_mode === "gdrive") {
+          const start = Number(url.searchParams.get("start") || "0");
+          const end = Number(url.searchParams.get("end") || "0");
+          if (end <= start || end > pending.size) {
+            return jsonResponse({ error: "Invalid byte range" }, 400);
+          }
+          const result = await uploadDriveChunk(pending.target_uri, request.body, start, end, pending.size);
+          if (result.done) {
+            await roomStub.fetch(`https://do/files/pending?upload_id=${encodeURIComponent(uploadId)}`, {
+              method: "DELETE",
+              headers: creatorHeaders,
+            });
+            const commitRes = await roomStub.fetch("https://do/files/commit", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", ...creatorHeaders },
+              body: JSON.stringify({
+                name: pending.file_name,
+                r2_key: result.file.id,
+                storage_mode: "gdrive",
+                size: pending.size,
+                mime: pending.mime,
+              }),
+            });
+            const commitData = await commitRes.json();
+            return jsonResponse({ done: true, ...commitData }, commitRes.status);
+          }
+          return jsonResponse({ done: false });
+        }
+
         if (!env.BUCKET) {
           return jsonResponse({ error: "R2 bucket not configured" }, 400);
         }
-        const r2Key = url.searchParams.get("r2Key") || "";
-        const uploadId = url.searchParams.get("uploadId") || "";
         const partNumber = Number(url.searchParams.get("partNumber") || "0");
-        if (!r2Key.startsWith(`sessions/${code}/files/`) || !uploadId || partNumber < 1) {
-          return jsonResponse({ error: "Invalid multipart parameters" }, 400);
+        if (partNumber < 1) {
+          return jsonResponse({ error: "Invalid partNumber" }, 400);
         }
-        const upload = env.BUCKET.resumeMultipartUpload(r2Key, uploadId);
+        const upload = env.BUCKET.resumeMultipartUpload(pending.target_uri, uploadId);
         const uploadedPart = await upload.uploadPart(partNumber, request.body);
         return jsonResponse({
           partNumber: uploadedPart.partNumber,
@@ -565,27 +736,42 @@ export default {
         });
       }
 
-      // R2 Multipart Complete: POST /api/sessions/:code/files/multipart/complete
-      if (request.method === "POST" && subPath === "/files/multipart/complete") {
-        if (!env.BUCKET) {
-          return jsonResponse({ error: "R2 bucket not configured" }, 400);
-        }
+      // Unified Chunked Upload Complete (only needed for R2; Google Drive auto-completes on final chunk):
+      if (request.method === "POST" && (subPath === "/files/chunked/complete" || subPath === "/files/multipart/complete")) {
         const body = await request.json().catch(() => ({}));
-        const { name, r2_key: r2Key, mime, size, uploadId, parts } = body;
-        if (!r2Key || !r2Key.startsWith(`sessions/${code}/files/`)) {
-          return jsonResponse({ error: "Invalid R2 key" }, 400);
+        const { uploadId, parts, size } = body;
+        const pendRes = await roomStub.fetch(
+          `https://do/files/pending?upload_id=${encodeURIComponent(uploadId || "")}`
+        );
+        if (!pendRes.ok) {
+          return jsonResponse({ error: "Upload session not found" }, 404);
         }
-        const upload = env.BUCKET.resumeMultipartUpload(r2Key, uploadId);
-        await upload.complete(parts || []);
-        const commitRes = await roomStub.fetch("https://do/files/commit", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...creatorHeaders },
-          body: JSON.stringify({ name, r2_key: r2Key, size, mime }),
-        });
-        return new Response(commitRes.body, {
-          status: commitRes.status,
-          headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
-        });
+        const { pending } = await pendRes.json();
+        if (pending.storage_mode === "r2") {
+          if (!env.BUCKET) return jsonResponse({ error: "R2 bucket not configured" }, 400);
+          const upload = env.BUCKET.resumeMultipartUpload(pending.target_uri, uploadId);
+          await upload.complete(parts || []);
+          await roomStub.fetch(`https://do/files/pending?upload_id=${encodeURIComponent(uploadId)}`, {
+            method: "DELETE",
+            headers: creatorHeaders,
+          });
+          const commitRes = await roomStub.fetch("https://do/files/commit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...creatorHeaders },
+            body: JSON.stringify({
+              name: pending.file_name,
+              r2_key: pending.target_uri,
+              storage_mode: "r2",
+              size: size || pending.size,
+              mime: pending.mime,
+            }),
+          });
+          return new Response(commitRes.body, {
+            status: commitRes.status,
+            headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+          });
+        }
+        return jsonResponse({ error: "Unsupported storage mode completion" }, 400);
       }
 
       // Download All ZIP: GET /api/sessions/:code/download-all
@@ -598,6 +784,10 @@ export default {
         const entries = (sessionPayload.files || []).map((file) => ({
           name: file.name,
           openStream: async () => {
+            if (file.storage_mode === "gdrive") {
+              const gRes = await streamDriveFile(env, file.r2_key);
+              return gRes ? gRes.body : null;
+            }
             if (file.storage_mode === "r2" && env.BUCKET) {
               const obj = await env.BUCKET.get(file.r2_key);
               return obj ? obj.body : null;
@@ -638,6 +828,13 @@ export default {
             "Cache-Control": "no-store",
           };
 
+          if (file.storage_mode === "gdrive") {
+            const gRes = await streamDriveFile(env, file.r2_key);
+            if (!gRes) return jsonResponse({ error: "File missing from Google Drive" }, 404);
+            headers["Content-Length"] = String(file.size);
+            return new Response(gRes.body, { status: 200, headers });
+          }
+
           if (file.storage_mode === "r2" && env.BUCKET) {
             const obj = await env.BUCKET.get(file.r2_key);
             if (!obj) return jsonResponse({ error: "File missing from storage" }, 404);
@@ -658,8 +855,12 @@ export default {
             { method: "DELETE", headers: creatorHeaders }
           );
           const payload = await delRes.json();
-          if (delRes.ok && payload.deleted_r2_key && env.BUCKET) {
-            await env.BUCKET.delete(payload.deleted_r2_key);
+          if (delRes.ok) {
+            if (payload.deleted_storage_mode === "gdrive" && payload.deleted_key) {
+              await deleteDriveItem(env, payload.deleted_key);
+            } else if (payload.deleted_r2_key && env.BUCKET) {
+              await env.BUCKET.delete(payload.deleted_r2_key);
+            }
           }
           return jsonResponse(payload, delRes.status);
         }

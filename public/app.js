@@ -425,7 +425,13 @@ async function fetchNetworkStatus() {
         state.network = await res.json();
         const pill = document.getElementById('tunnelStatusPill');
         if (pill) {
-            pill.textContent = state.network.storage_backend === 'r2' ? 'Workers + R2' : 'Workers + SQLite';
+            if (state.network.storage_backend === 'gdrive') {
+                pill.textContent = 'Google Drive (15 GB)';
+            } else if (state.network.storage_backend === 'r2') {
+                pill.textContent = 'Workers + R2';
+            } else {
+                pill.textContent = 'Workers + SQLite';
+            }
         }
         const hint = document.getElementById('storageLimitHint');
         if (hint && state.network.max_file_size) {
@@ -468,28 +474,30 @@ function xhrPutStream(url, bodyBlob, headers, onProgress) {
 }
 
 async function uploadSingleFile(code, file, onByteProgress) {
+    const backend = state.network?.storage_backend || 'durable-object-sqlite';
     const threshold = state.network?.multipart_threshold || (25 * 1024 * 1024);
-    const chunkSize = state.network?.multipart_chunk_size || (10 * 1024 * 1024);
-    const useMultipart = state.network?.storage_backend === 'r2' && file.size > threshold;
+    const defaultChunk = state.network?.multipart_chunk_size || (8 * 1024 * 1024);
+    const useChunked = (backend === 'gdrive' || backend === 'r2') && file.size > threshold;
     const mime = file.type || 'application/octet-stream';
 
-    if (!useMultipart) {
+    if (!useChunked) {
         const url = `/api/sessions/${code}/files/upload?name=${encodeURIComponent(file.name)}&mime=${encodeURIComponent(mime)}`;
         return xhrPutStream(url, file, authHeaders(code, { 'Content-Type': 'application/octet-stream' }), (loaded) => {
             onByteProgress(loaded);
         });
     }
 
-    const initRes = await fetch(`/api/sessions/${code}/files/multipart/init`, {
+    const initRes = await fetch(`/api/sessions/${code}/files/chunked/init`, {
         method: 'POST',
         headers: authHeaders(code, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ name: file.name, mime }),
+        body: JSON.stringify({ name: file.name, mime, size: file.size }),
     });
     const initData = await initRes.json();
     if (!initRes.ok) {
-        throw new Error(initData.error || 'Could not initialize multipart upload');
+        throw new Error(initData.error || 'Could not initialize chunked upload');
     }
 
+    const chunkSize = initData.chunkSize || defaultChunk;
     const totalParts = Math.ceil(file.size / chunkSize);
     const parts = [];
     let uploadedBefore = 0;
@@ -499,7 +507,7 @@ async function uploadSingleFile(code, file, onByteProgress) {
         const end = Math.min(file.size, start + chunkSize);
         const slice = file.slice(start, end);
         const partNumber = i + 1;
-        const partUrl = `/api/sessions/${code}/files/multipart/part?r2Key=${encodeURIComponent(initData.r2_key)}&uploadId=${encodeURIComponent(initData.uploadId)}&partNumber=${partNumber}`;
+        const partUrl = `/api/sessions/${code}/files/chunked/part?uploadId=${encodeURIComponent(initData.uploadId)}&start=${start}&end=${end}&partNumber=${partNumber}`;
 
         const partRes = await xhrPutStream(
             partUrl,
@@ -507,11 +515,14 @@ async function uploadSingleFile(code, file, onByteProgress) {
             authHeaders(code, { 'Content-Type': 'application/octet-stream' }),
             (loaded) => onByteProgress(uploadedBefore + loaded)
         );
-        parts.push({ partNumber: partRes.partNumber, etag: partRes.etag });
         uploadedBefore += (end - start);
+        if (initData.storage_mode === 'gdrive' && partRes.done) {
+            return partRes;
+        }
+        parts.push({ partNumber: partRes.partNumber, etag: partRes.etag });
     }
 
-    const compRes = await fetch(`/api/sessions/${code}/files/multipart/complete`, {
+    const compRes = await fetch(`/api/sessions/${code}/files/chunked/complete`, {
         method: 'POST',
         headers: authHeaders(code, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
@@ -525,7 +536,7 @@ async function uploadSingleFile(code, file, onByteProgress) {
     });
     const compData = await compRes.json();
     if (!compRes.ok) {
-        throw new Error(compData.error || 'Could not finalize multipart upload');
+        throw new Error(compData.error || 'Could not finalize chunked upload');
     }
     return compData;
 }
