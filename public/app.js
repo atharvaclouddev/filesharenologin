@@ -1,3 +1,7 @@
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CREATOR_TOKENS_KEY = 'codeshare_creator_tokens';
+const RECENT_SESSIONS_KEY = 'codeshare_recent_sessions';
+
 const state = {
     code: null,
     session: null,
@@ -8,29 +12,30 @@ const state = {
     activeTab: 'files',
     lastFilesSig: '',
     lastClipSig: '',
+    prevJoinValue: '',
+    isJoining: false,
+    scrambleTimers: [],
+    lastQrCode: '',
 };
 
-const CREATOR_TOKENS_KEY = 'codeshare_creator_tokens';
-const RECENT_SESSIONS_KEY = 'codeshare_recent_sessions';
+const prefersReducedMotion = () =>
+    window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ----------------- Boot & Init -----------------
 
 document.addEventListener('DOMContentLoaded', async () => {
-    setupDropzone('createDropzone', 'createFileInput', (files) => {
+    setupDropzone('createDropzone', 'createFileInput', 'createDropTitle', 'Drop files here', (files) => {
         for (const f of files) {
             state.queuedFiles.push(f);
         }
         renderQueuedFiles();
     });
 
-    setupDropzone('sessionDropzone', 'sessionFileInput', (files) => {
+    setupDropzone('sessionDropzone', 'sessionFileInput', 'sessionDropTitle', 'Drop more files here', (files) => {
         uploadFilesToSession(files);
     });
 
-    const joinInput = document.getElementById('joinCodeInput');
-    joinInput.addEventListener('input', () => {
-        joinInput.value = joinInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-    });
+    setupJoinTiles();
 
     const clipComposer = document.getElementById('sessionClipboardInput');
     clipComposer.addEventListener('keydown', (e) => {
@@ -54,6 +59,121 @@ document.addEventListener('DOMContentLoaded', async () => {
         enterSessionWorkspace(initialCode);
     }
 });
+
+// ----------------- Split-Flap Tiles Engine -----------------
+
+function triggerTileFlip(tile) {
+    if (prefersReducedMotion()) return;
+    tile.classList.remove('is-flipping');
+    void tile.offsetWidth;
+    tile.classList.add('is-flipping');
+}
+
+function focusJoinInput() {
+    const input = document.getElementById('joinCodeInput');
+    if (input) input.focus();
+}
+
+function setupJoinTiles() {
+    const input = document.getElementById('joinCodeInput');
+    const shell = input?.closest('.flap-input-shell');
+    const tiles = Array.from(document.querySelectorAll('#joinFlapBoard .flap-tile'));
+    if (!input || !shell || !tiles.length) return;
+
+    const syncTiles = (val, prevVal) => {
+        for (let i = 0; i < 6; i++) {
+            const tile = tiles[i];
+            const charEl = tile.querySelector('.flap-char');
+            const ch = val[i] || '';
+            const prevCh = prevVal[i] || '';
+
+            tile.classList.toggle('is-filled', Boolean(ch));
+            tile.classList.toggle('is-empty', !ch);
+            tile.classList.toggle('is-cursor', i === Math.min(val.length, 5));
+
+            if (ch !== prevCh) {
+                charEl.textContent = ch || '·';
+                triggerTileFlip(tile);
+            }
+        }
+    };
+
+    input.addEventListener('focus', () => {
+        shell.classList.add('is-focused');
+        syncTiles(input.value, input.value);
+    });
+
+    input.addEventListener('blur', () => {
+        shell.classList.remove('is-focused');
+    });
+
+    input.addEventListener('input', () => {
+        const clean = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+        if (input.value !== clean) input.value = clean;
+
+        showBannerError('joinError', '');
+        syncTiles(clean, state.prevJoinValue);
+        state.prevJoinValue = clean;
+
+        if (clean.length === 6 && !state.isJoining) {
+            quickJoinCode(clean);
+        }
+    });
+
+    syncTiles('', '');
+}
+
+function clearScrambleTimers() {
+    for (const id of state.scrambleTimers) {
+        clearInterval(id);
+        clearTimeout(id);
+    }
+    state.scrambleTimers = [];
+}
+
+function setRoomTilesStatic(code) {
+    clearScrambleTimers();
+    const tiles = document.querySelectorAll('#roomFlapBoard .flap-tile');
+    for (let i = 0; i < tiles.length; i++) {
+        const ch = code[i] || '-';
+        tiles[i].querySelector('.flap-char').textContent = ch;
+        tiles[i].classList.add('is-filled');
+        tiles[i].classList.remove('is-empty', 'is-flipping');
+    }
+}
+
+function animateRoomTilesReveal(code) {
+    clearScrambleTimers();
+    const tiles = Array.from(document.querySelectorAll('#roomFlapBoard .flap-tile'));
+    if (!tiles.length) return;
+
+    if (prefersReducedMotion()) {
+        setRoomTilesStatic(code);
+        return;
+    }
+
+    tiles.forEach((tile, idx) => {
+        const charEl = tile.querySelector('.flap-char');
+        tile.classList.remove('is-filled');
+        tile.classList.add('is-empty');
+
+        const intervalId = setInterval(() => {
+            charEl.textContent = CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+            triggerTileFlip(tile);
+        }, 55);
+        state.scrambleTimers.push(intervalId);
+
+        const settleDelay = 280 + idx * 72; // 60-80ms stagger per tile
+        const timeoutId = setTimeout(() => {
+            clearInterval(intervalId);
+            charEl.textContent = code[idx] || '-';
+            tile.classList.remove('is-empty');
+            tile.classList.add('is-filled');
+            triggerTileFlip(tile);
+        }, settleDelay);
+        state.scrambleTimers.push(timeoutId);
+    });
+}
 
 // ----------------- Helpers -----------------
 
@@ -146,10 +266,10 @@ function formatRemaining(seconds) {
     const h = Math.floor((seconds % 86400) / 3600);
     const m = Math.floor((seconds % 3600) / 60);
     const s = seconds % 60;
-    if (d > 0) return `${d}d ${h}h left`;
-    if (h > 0) return `${h}h ${m}m left`;
-    if (m > 0) return `${m}m ${s}s left`;
-    return `${s}s left`;
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
 }
 
 function showToast(msg) {
@@ -157,7 +277,7 @@ function showToast(msg) {
     toast.textContent = msg;
     toast.classList.remove('hidden');
     clearTimeout(toast._timer);
-    toast._timer = setTimeout(() => toast.classList.add('hidden'), 2600);
+    toast._timer = setTimeout(() => toast.classList.add('hidden'), 2400);
 }
 
 function showBannerError(elId, msg) {
@@ -172,6 +292,7 @@ function showBannerError(elId, msg) {
 }
 
 async function copyText(text, successMsg = 'Copied!', buttonEl = null) {
+    if (!text) return;
     try {
         await navigator.clipboard.writeText(text);
     } catch {
@@ -186,7 +307,8 @@ async function copyText(text, successMsg = 'Copied!', buttonEl = null) {
     if (buttonEl) {
         const orig = buttonEl.textContent;
         buttonEl.textContent = 'Copied!';
-        setTimeout(() => { buttonEl.textContent = orig; }, 1400);
+        clearTimeout(buttonEl._copyTimer);
+        buttonEl._copyTimer = setTimeout(() => { buttonEl.textContent = orig; }, 1400);
     }
 }
 
@@ -194,7 +316,7 @@ async function pasteIntoElement(elId) {
     try {
         const text = await navigator.clipboard.readText();
         if (!text) {
-            showToast('Your clipboard is empty.');
+            showToast('Clipboard is empty');
             return;
         }
         const el = document.getElementById(elId);
@@ -202,16 +324,24 @@ async function pasteIntoElement(elId) {
         el.focus();
         showToast('Pasted from clipboard');
     } catch {
-        showToast('Browser blocked clipboard read — press Ctrl+V inside the box.');
+        showToast('Press Ctrl+V inside the box to paste');
     }
 }
 
-function setupDropzone(zoneId, inputId, onFiles) {
+function setupDropzone(zoneId, inputId, titleId, defaultTitle, onFiles) {
     const zone = document.getElementById(zoneId);
     const input = document.getElementById(inputId);
+    const titleEl = document.getElementById(titleId);
     if (!zone || !input) return;
 
     zone.addEventListener('click', () => input.click());
+    zone.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            input.click();
+        }
+    });
+
     input.addEventListener('change', () => {
         if (input.files && input.files.length) {
             onFiles(Array.from(input.files));
@@ -224,6 +354,7 @@ function setupDropzone(zoneId, inputId, onFiles) {
             e.preventDefault();
             e.stopPropagation();
             zone.classList.add('drag-over');
+            if (titleEl) titleEl.textContent = 'Drop it.';
         });
     });
 
@@ -232,6 +363,7 @@ function setupDropzone(zoneId, inputId, onFiles) {
             e.preventDefault();
             e.stopPropagation();
             zone.classList.remove('drag-over');
+            if (titleEl) titleEl.textContent = defaultTitle;
         });
     });
 
@@ -256,12 +388,12 @@ async function fetchNetworkStatus() {
         if (!res.ok) return;
         state.network = await res.json();
         const pill = document.getElementById('tunnelStatusPill');
-        const backendLabel = state.network.storage_backend === 'r2' ? 'WORKERS + R2' : 'WORKERS + DO SQLITE';
-        pill.innerHTML = `EDGE: <strong>${backendLabel}</strong>`;
-
+        if (pill) {
+            pill.textContent = state.network.storage_backend === 'r2' ? 'Workers + R2' : 'Workers + SQLite';
+        }
         const hint = document.getElementById('storageLimitHint');
         if (hint && state.network.max_file_size) {
-            hint.textContent = `Up to ${formatBytes(state.network.max_file_size)} per file — or add files later inside the room`;
+            hint.textContent = `Up to ${formatBytes(state.network.max_file_size)} / file`;
         }
     } catch {
         // ignore
@@ -312,7 +444,6 @@ async function uploadSingleFile(code, file, onByteProgress) {
         });
     }
 
-    // R2 Multipart upload in 10 MB parts (bypasses Cloudflare 100 MB request cap)
     const initRes = await fetch(`/api/sessions/${code}/files/multipart/init`, {
         method: 'POST',
         headers: authHeaders(code, { 'Content-Type': 'application/json' }),
@@ -373,7 +504,7 @@ async function uploadFileBatch(code, files, wrapId, barId, textId) {
     let latestSession = null;
 
     wrap.classList.remove('hidden');
-    bar.style.width = '3%';
+    bar.style.width = '4%';
 
     for (let i = 0; i < files.length; i++) {
         const file = files[i];
@@ -416,7 +547,8 @@ function renderQueuedFiles() {
 
         const rmBtn = document.createElement('button');
         rmBtn.type = 'button';
-        rmBtn.className = 'btn-icon-subtle';
+        rmBtn.className = 'btn-icon-remove';
+        rmBtn.setAttribute('aria-label', `Remove ${file.name}`);
         rmBtn.textContent = '×';
         rmBtn.onclick = () => {
             state.queuedFiles.splice(idx, 1);
@@ -485,8 +617,7 @@ async function handleCreateSession() {
         state.queuedFiles = [];
         document.getElementById('createClipboardInput').value = '';
         renderQueuedFiles();
-        showToast(`Session ${data.code} created!`);
-        openSessionData(sessionObj);
+        openSessionData(sessionObj, { justCreated: true });
     } catch (err) {
         document.getElementById('createProgressWrap').classList.add('hidden');
         showBannerError('landingError', err.message || 'Error while creating session.');
@@ -502,12 +633,18 @@ async function handleJoinSession(e) {
 }
 
 async function quickJoinCode(code) {
+    if (state.isJoining) return;
     showBannerError('joinError', '');
     const clean = (code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (clean.length !== 6) {
-        showBannerError('joinError', 'Enter a 6-character session code.');
+        showBannerError('joinError', 'Enter all 6 characters of the session code.');
+        focusJoinInput();
         return;
     }
+
+    state.isJoining = true;
+    const btn = document.getElementById('joinSessionBtn');
+    if (btn) btn.disabled = true;
 
     try {
         const res = await fetch('/api/sessions/join', {
@@ -518,13 +655,16 @@ async function quickJoinCode(code) {
         const data = await res.json();
         if (!res.ok) {
             if (res.status === 404) removeRecentSession(clean);
-            showBannerError('joinError', data.error || 'Unable to join session.');
+            showBannerError('joinError', data.error || 'Room not found or expired.');
             return;
         }
         saveRecentSession(data.code);
-        openSessionData(data.session);
+        openSessionData(data.session, { justCreated: false });
     } catch {
-        showBannerError('joinError', 'Network error while joining session.');
+        showBannerError('joinError', 'Network error while opening room.');
+    } finally {
+        state.isJoining = false;
+        if (btn) btn.disabled = false;
     }
 }
 
@@ -533,21 +673,36 @@ async function enterSessionWorkspace(code) {
         const res = await fetch(`/api/sessions/${code}`, { headers: authHeaders(code) });
         if (!res.ok) {
             removeRecentSession(code);
-            showBannerError('landingError', `Session ${code} is no longer active.`);
+            showBannerError('landingError', `Room ${code} is no longer active.`);
             history.replaceState(null, '', '/');
             return;
         }
         const data = await res.json();
         saveRecentSession(code);
-        openSessionData(data.session);
+        openSessionData(data.session, { justCreated: false });
     } catch {
-        showBannerError('landingError', 'Failed to load session.');
+        showBannerError('landingError', 'Failed to load room.');
     }
 }
 
-// ----------------- Workspace View -----------------
+// ----------------- Room View -----------------
 
-function openSessionData(sessionObj) {
+function renderInlineQr(code) {
+    if (!code || state.lastQrCode === code) return;
+    const box = document.getElementById('inlineQrBox');
+    if (!box) return;
+    state.lastQrCode = code;
+    box.innerHTML = '';
+    new QRCode(box, {
+        text: `${window.location.origin}/s/${code}`,
+        width: 114,
+        height: 114,
+        colorDark: '#111111',
+        colorLight: '#ffffff',
+    });
+}
+
+function openSessionData(sessionObj, { justCreated = false } = {}) {
     state.code = sessionObj.code;
     state.session = sessionObj;
     state.lastFilesSig = '';
@@ -561,6 +716,16 @@ function openSessionData(sessionObj) {
         history.replaceState(null, '', `/s/${state.code}`);
     }
 
+    const createdPop = document.getElementById('roomCreatedPop');
+    if (justCreated) {
+        createdPop.classList.remove('hidden');
+        animateRoomTilesReveal(state.code);
+    } else {
+        createdPop.classList.add('hidden');
+        setRoomTilesStatic(state.code);
+    }
+
+    renderInlineQr(state.code);
     renderSession();
     startLiveSync();
 }
@@ -572,10 +737,20 @@ function handleLogoClick(e) {
 
 function leaveSession() {
     stopLiveSync();
+    clearScrambleTimers();
     state.code = null;
     state.session = null;
     state.lastFilesSig = '';
     state.lastClipSig = '';
+    state.lastQrCode = '';
+    state.prevJoinValue = '';
+
+    const joinInput = document.getElementById('joinCodeInput');
+    if (joinInput) {
+        joinInput.value = '';
+        joinInput.dispatchEvent(new Event('input'));
+    }
+
     document.getElementById('sessionView').classList.add('hidden');
     document.getElementById('landingView').classList.remove('hidden');
     document.getElementById('navSessionActions').style.display = 'none';
@@ -592,7 +767,7 @@ function startLiveSync() {
                 headers: authHeaders(state.code),
             });
             if (res.status === 404) {
-                showToast('Session ended or expired.');
+                showToast('Room ended or expired');
                 removeRecentSession(state.code);
                 removeCreatorToken(state.code);
                 leaveSession();
@@ -610,7 +785,7 @@ function startLiveSync() {
     state.countdownTimer = setInterval(() => {
         if (!state.session) return;
         const left = Math.max(0, Math.floor(state.session.expires_at - Date.now() / 1000));
-        document.getElementById('sessionExpiryText').textContent = formatRemaining(left);
+        document.getElementById('sessionExpiryText').textContent = `Expires in ${formatRemaining(left)}`;
     }, 1000);
 }
 
@@ -628,7 +803,7 @@ function renderSession() {
     roleBadge.textContent = s.is_creator ? 'HOST' : 'GUEST';
     roleBadge.classList.toggle('guest', !s.is_creator);
 
-    document.getElementById('sessionExpiryText').textContent = formatRemaining(s.remaining_seconds);
+    document.getElementById('sessionExpiryText').textContent = `Expires in ${formatRemaining(s.remaining_seconds)}`;
 
     const hostBar = document.getElementById('hostSettingsBar');
     const readOnlyNotice = document.getElementById('readOnlyNotice');
@@ -648,7 +823,7 @@ function renderSession() {
     document.getElementById('clipCountPill').textContent = s.clipboard_count;
     document.getElementById('tabFileCount').textContent = s.file_count;
     document.getElementById('tabClipCount').textContent = s.clipboard_count;
-    document.getElementById('totalSizeLabel').textContent = `${s.total_size_formatted} total in this session`;
+    document.getElementById('totalSizeLabel').textContent = `${s.total_size_formatted} in this room`;
     document.getElementById('downloadAllBtn').classList.toggle('hidden', s.file_count === 0);
 
     renderSessionFiles(s);
@@ -662,7 +837,7 @@ function renderSessionFiles(s) {
 
     const container = document.getElementById('sessionFilesList');
     if (!s.files.length) {
-        container.innerHTML = '<div class="empty-state">No files uploaded to this session yet.</div>';
+        container.innerHTML = '<div class="empty-state">Nothing dropped here yet. Add a file above and it shows up on every screen in the room.</div>';
         return;
     }
 
@@ -708,7 +883,7 @@ function renderSessionFiles(s) {
         }
 
         const dlLink = document.createElement('a');
-        dlLink.className = 'btn-primary btn-sm';
+        dlLink.className = 'btn-accent btn-sm';
         dlLink.textContent = 'Download';
         dlLink.href = `/api/sessions/${s.code}/files/${encodeURIComponent(file.name)}`;
         dlLink.setAttribute('download', file.name);
@@ -717,7 +892,8 @@ function renderSessionFiles(s) {
         if (s.can_edit) {
             const delBtn = document.createElement('button');
             delBtn.type = 'button';
-            delBtn.className = 'btn-icon-subtle';
+            delBtn.className = 'btn-icon-remove';
+            delBtn.setAttribute('aria-label', `Delete ${file.name}`);
             delBtn.title = 'Delete file';
             delBtn.textContent = '×';
             delBtn.onclick = () => deleteSessionFile(file.name);
@@ -737,7 +913,7 @@ function renderSessionClipboard(s) {
 
     const container = document.getElementById('sessionClipboardList');
     if (!s.clipboard.length) {
-        container.innerHTML = '<div class="empty-state">Clipboard is empty. Paste text above to share it with everyone in this session.</div>';
+        container.innerHTML = '<div class="empty-state">Clipboard is quiet. Paste something above and hit Send &mdash; your other screen can copy it in one tap.</div>';
         return;
     }
 
@@ -757,7 +933,7 @@ function renderSessionClipboard(s) {
 
         const copyBtn = document.createElement('button');
         copyBtn.type = 'button';
-        copyBtn.className = 'btn-primary btn-sm';
+        copyBtn.className = 'btn-accent btn-sm';
         copyBtn.textContent = 'Copy';
         copyBtn.onclick = () => copyText(item.text, 'Copied to clipboard!', copyBtn);
         actions.appendChild(copyBtn);
@@ -765,7 +941,8 @@ function renderSessionClipboard(s) {
         if (s.can_edit) {
             const delBtn = document.createElement('button');
             delBtn.type = 'button';
-            delBtn.className = 'btn-icon-subtle';
+            delBtn.className = 'btn-icon-remove';
+            delBtn.setAttribute('aria-label', 'Delete clipboard entry');
             delBtn.title = 'Delete snippet';
             delBtn.textContent = '×';
             delBtn.onclick = () => deleteClipboardSnippet(item.id);
@@ -846,7 +1023,7 @@ async function addClipboardSnippet() {
     const input = document.getElementById('sessionClipboardInput');
     const text = input.value.trim();
     if (!text) {
-        showToast('Write or paste something first');
+        showToast('Paste or write something first');
         return;
     }
 
@@ -863,7 +1040,7 @@ async function addClipboardSnippet() {
             input.value = '';
             state.session = data.session;
             renderSession();
-            showToast('Added to shared clipboard');
+            showToast('Sent to room');
         } else {
             showToast(data.error || 'Could not add clipboard text');
         }
@@ -906,7 +1083,7 @@ async function toggleGuestEdits(enabled) {
         if (res.ok && data.success) {
             state.session = data.session;
             renderSession();
-            showToast(enabled ? 'Guests can upload & paste' : 'Room set to read-only for guests');
+            showToast(enabled ? 'Guests can upload & paste' : 'Room locked to read-only for guests');
         } else {
             showToast(data.error || 'Could not update setting');
         }
@@ -917,7 +1094,7 @@ async function toggleGuestEdits(enabled) {
 
 async function destroySession() {
     if (!state.code) return;
-    if (!confirm(`End session ${state.code} and permanently delete all files and clipboard data?`)) {
+    if (!confirm(`End room ${state.code} and delete all files and clipboard text inside?`)) {
         return;
     }
     try {
@@ -928,11 +1105,11 @@ async function destroySession() {
         if (res.ok) {
             removeRecentSession(state.code);
             removeCreatorToken(state.code);
-            showToast('Session destroyed');
+            showToast('Room deleted');
             leaveSession();
         } else {
             const data = await res.json();
-            showToast(data.error || 'Could not delete session');
+            showToast(data.error || 'Could not delete room');
         }
     } catch {
         showToast('Network error');
@@ -945,9 +1122,9 @@ function getShareUrl() {
     return `${window.location.origin}/s/${state.code}`;
 }
 
-function copyShareLink() {
+function copyShareLink(btnEl = null) {
     if (!state.code) return;
-    copyText(getShareUrl(), 'Direct share link copied!');
+    copyText(getShareUrl(), 'Direct link copied!', btnEl);
 }
 
 function openQrModal() {
@@ -957,7 +1134,7 @@ function openQrModal() {
     document.getElementById('qrShareUrlInput').value = url;
 
     const hint = document.getElementById('qrNetworkHint');
-    hint.textContent = 'Hosted on Cloudflare Edge — works from anywhere.';
+    hint.textContent = 'Scan on your phone or open this URL directly.';
 
     const qrBox = document.getElementById('qrContainer');
     qrBox.innerHTML = '';
@@ -965,7 +1142,7 @@ function openQrModal() {
         text: url,
         width: 196,
         height: 196,
-        colorDark: '#000000',
+        colorDark: '#111111',
         colorLight: '#ffffff',
     });
 
@@ -991,7 +1168,7 @@ async function openPreviewModal(file) {
     dlBtn.setAttribute('download', file.name);
 
     const body = document.getElementById('previewBody');
-    body.innerHTML = '<p class="subtle-text">Loading preview...</p>';
+    body.innerHTML = '<p class="hint-text">Loading preview...</p>';
     document.getElementById('previewModal').classList.remove('hidden');
 
     if (file.mime.startsWith('image/')) {
@@ -1014,7 +1191,7 @@ async function openPreviewModal(file) {
             body.innerHTML = '';
             body.appendChild(pre);
         } catch {
-            body.innerHTML = '<p class="subtle-text">Could not load text preview.</p>';
+            body.innerHTML = '<p class="hint-text">Could not load text preview.</p>';
         }
     }
 }
