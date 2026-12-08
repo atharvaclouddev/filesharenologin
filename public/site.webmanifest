@@ -1,0 +1,21 @@
+{
+  "name": "CodeShare — Edge Drop",
+  "short_name": "CodeShare",
+  "description": "No account. No password. Drop files or paste clipboard text, get a 6-character code, open it anywhere.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#efeae0",
+  "theme_color": "#111111",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

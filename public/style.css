@@ -121,19 +121,24 @@ body {
     color: var(--ink);
 }
 
-.brand-mark {
+.brand-logo {
+    display: block;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+}
+
+.brand-logo-sm {
+    display: block;
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+}
+
+.modal-title-brand {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    width: 38px;
-    height: 38px;
-    background: var(--ink);
-    color: var(--accent);
-    font-family: var(--mono);
-    font-weight: 800;
-    font-size: 0.95rem;
-    letter-spacing: -0.03em;
-    border: var(--border);
+    gap: 8px;
 }
 
 .brand-text {
@@ -1164,6 +1169,32 @@ button:disabled {
     box-shadow: 4px 4px 0 rgba(17, 17, 17, 0.35);
     z-index: 100;
     animation: popFlash 0.2s ease-out;
+}
+
+/* Footer */
+.site-footer {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: var(--s-3) var(--s-4) var(--s-4);
+    border-top: var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-3);
+    flex-wrap: wrap;
+}
+
+.footer-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.92rem;
+}
+
+.footer-note {
+    font-family: var(--mono);
+    font-size: 0.76rem;
+    color: var(--ink-muted);
 }
 
 /* ---------------- Mobile First Breakpoints ---------------- */

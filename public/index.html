@@ -4,6 +4,18 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CodeShare — Send it to your other screen</title>
+    <meta name="description" content="No account. No password. Drop files or paste clipboard text, get a six-character code, and open them anywhere.">
+    <meta name="theme-color" content="#111111">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta property="og:title" content="CodeShare — Send it to your other screen">
+    <meta property="og:description" content="No account. No password. Drop files or paste clipboard text, get six characters, open them anywhere.">
+    <meta property="og:type" content="website">
+    <meta property="og:image" content="/og-image.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="/og-image.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
@@ -18,7 +30,7 @@
     <!-- Navbar -->
     <header class="navbar">
         <a href="/" class="nav-brand" onclick="handleLogoClick(event)" aria-label="CodeShare Home">
-            <span class="brand-mark" aria-hidden="true">CS</span>
+            <img src="/logo.svg" alt="" width="40" height="40" class="brand-logo">
             <span class="brand-text">
                 <span class="brand-name">CodeShare</span>
                 <span class="brand-sub">Edge Drop</span>
@@ -319,7 +331,7 @@
     <div id="qrModal" class="modal hidden" onclick="if(event.target === this) closeQrModal()">
         <div class="modal-card">
             <div class="modal-header">
-                <h3>Share room <span id="qrModalCode" class="mono-tag"></span></h3>
+                <h3 class="modal-title-brand"><img src="/logo.svg" alt="" width="24" height="24"> Share room <span id="qrModalCode" class="mono-tag"></span></h3>
                 <button type="button" class="btn-icon-close" onclick="closeQrModal()" aria-label="Close modal">&times;</button>
             </div>
             <p class="hint-text" style="margin-bottom:16px;">Scan with any camera or copy the direct URL to skip typing the code.</p>
@@ -345,6 +357,15 @@
             <div id="previewBody" class="preview-body"></div>
         </div>
     </div>
+
+    <!-- Footer Brand Strip -->
+    <footer class="site-footer">
+        <div class="footer-brand">
+            <img src="/logo.svg" alt="" width="24" height="24" class="brand-logo-sm">
+            <span><strong>CodeShare</strong> &mdash; Edge Drop</span>
+        </div>
+        <span class="footer-note">No account. No password. Six-character access rooms on Cloudflare Workers.</span>
+    </footer>
 
     <!-- TOAST -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
