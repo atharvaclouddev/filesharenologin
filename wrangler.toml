@@ -1,0 +1,36 @@
+name = "codeshare-worker"
+main = "src/index.js"
+compatibility_date = "2025-05-01"
+workers_dev = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "none"
+run_worker_first = ["/s/*", "/api/*"]
+
+# Optional R2 bucket for large files (up to GBs via multipart upload).
+# First enable R2 in Cloudflare Dashboard, then run:
+#   npx wrangler r2 bucket create codeshare-files
+# If you do NOT want to enable R2, comment out the [[r2_buckets]] block below;
+# CodeShare will automatically store files (up to 25 MB each) in Durable Object SQLite.
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "codeshare-files"
+
+[[durable_objects.bindings]]
+name = "SESSION_ROOM"
+class_name = "SessionRoom"
+
+[[durable_objects.bindings]]
+name = "RATE_LIMITER"
+class_name = "RateLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SessionRoom", "RateLimiter"]
+
+[vars]
+# Optional override secret for signing unlock cookies.
+# For production, set a secret instead via: npx wrangler secret put COOKIE_SECRET
+ENVIRONMENT = "production"

@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CodeShare — Instant File & Clipboard Sessions</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/qrcode.min.js"></script>
+</head>
+<body data-initial-code="" data-initial-error="">
+
+    <!-- Top Status Ribbon -->
+    <div class="status-ribbon">
+        <div class="status-metrics">
+            <span class="metric-pill">AUTH: <strong>NO LOGIN REQUIRED</strong></span>
+            <span class="metric-pill">ACCESS: <strong>6-CHAR CODE LOCKED</strong></span>
+            <span class="metric-pill">SYNC: <strong>FILES + CLIPBOARD</strong></span>
+        </div>
+        <div>
+            <span class="metric-pill" id="tunnelStatusPill">EDGE: <strong>CLOUDFLARE WORKERS</strong></span>
+        </div>
+    </div>
+
+    <!-- Navbar -->
+    <header class="navbar">
+        <a href="/" class="nav-brand" onclick="handleLogoClick(event)">
+            <div class="brand-icon">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+                    <path d="M2 17l10 5 10-5"></path>
+                    <path d="M2 12l10 5 10-5"></path>
+                </svg>
+            </div>
+            <div>
+                <span class="brand-name">CodeShare</span>
+                <span class="badge-online"><span class="pulse-dot"></span> Edge Drop</span>
+            </div>
+        </a>
+
+        <div class="nav-actions" id="navSessionActions" style="display:none;">
+            <button class="btn-secondary btn-sm" onclick="openQrModal()" title="Share Link & QR Code">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="3" width="7" height="7"></rect>
+                    <rect x="14" y="3" width="7" height="7"></rect>
+                    <rect x="14" y="14" width="7" height="7"></rect>
+                    <rect x="3" y="14" width="7" height="7"></rect>
+                </svg>
+                <span class="hide-mobile">Share / QR</span>
+            </button>
+            <button class="btn-secondary btn-sm" onclick="leaveSession()" title="Back to Home">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                    <polyline points="16 17 21 12 16 7"></polyline>
+                    <line x1="21" y1="12" x2="9" y2="12"></line>
+                </svg>
+                <span>Leave</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- LANDING VIEW (NO LOGIN) -->
+    <main class="container" id="landingView">
+        <section class="hero-intro">
+            <div class="banner-badge">ZERO-ACCOUNT EPHEMERAL ROOMS</div>
+            <h1>Share files &amp; clipboard across devices with a 6-character code.</h1>
+            <p class="banner-sub">No signup, no passwords. Drop files or paste text to spin up a private code-locked session, then enter that code on any device to access everything inside.</p>
+        </section>
+
+        <div id="landingError" class="error-badge hidden"></div>
+
+        <div class="landing-grid">
+            <!-- Create Session Card -->
+            <section class="panel-card create-card">
+                <div class="panel-header">
+                    <div>
+                        <h2>1. Start a New Session</h2>
+                        <p class="subtle-text">Upload files and/or add clipboard text to generate a private access code.</p>
+                    </div>
+                    <span class="pill-tag">HOST</span>
+                </div>
+
+                <!-- Queued Dropzone -->
+                <div class="dropzone" id="createDropzone">
+                    <input type="file" id="createFileInput" multiple hidden>
+                    <div class="dropzone-content">
+                        <div class="drop-icon">
+                            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                <polyline points="17 8 12 3 7 8"></polyline>
+                                <line x1="12" y1="3" x2="12" y2="15"></line>
+                            </svg>
+                        </div>
+                        <p class="drop-title">Drop files here or <span class="highlight-text">browse</span></p>
+                        <p class="subtle-text" id="storageLimitHint">Optional — you can also add files later inside the room</p>
+                    </div>
+                </div>
+
+                <div id="queuedFilesList" class="queued-list hidden"></div>
+
+                <!-- Initial Clipboard Box -->
+                <div class="input-group" style="margin-top:16px;">
+                    <div class="label-row">
+                        <label for="createClipboardInput">INITIAL CLIPBOARD / TEXT (OPTIONAL)</label>
+                        <button type="button" class="btn-link-sm" onclick="pasteIntoElement('createClipboardInput')">Paste from clipboard</button>
+                    </div>
+                    <textarea id="createClipboardInput" rows="3" placeholder="Paste links, commands, code snippets, or notes..."></textarea>
+                </div>
+
+                <!-- Session Settings Row -->
+                <div class="create-options-row">
+                    <div class="option-item">
+                        <label for="createTtlSelect">EXPIRES IN</label>
+                        <select id="createTtlSelect">
+                            <option value="1h">1 Hour</option>
+                            <option value="6h">6 Hours</option>
+                            <option value="24h" selected>24 Hours</option>
+                            <option value="7d">7 Days</option>
+                        </select>
+                    </div>
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="createGuestEdits" checked>
+                        <span>Allow guests to upload files &amp; paste text</span>
+                    </label>
+                </div>
+
+                <!-- Upload Progress -->
+                <div id="createProgressWrap" class="progress-wrap hidden">
+                    <div class="progress-track"><div id="createProgressBar" class="progress-fill"></div></div>
+                    <span id="createProgressText" class="subtle-text">Uploading...</span>
+                </div>
+
+                <button id="createSessionBtn" class="btn-primary btn-lg full-width" onclick="handleCreateSession()">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                    </svg>
+                    Create Session &amp; Get Code
+                </button>
+            </section>
+
+            <!-- Join Session Card -->
+            <section class="panel-card join-card">
+                <div class="panel-header">
+                    <div>
+                        <h2>2. Join with Session Code</h2>
+                        <p class="subtle-text">Enter the 6-character code shared by the session creator.</p>
+                    </div>
+                    <span class="pill-tag pill-muted">GUEST</span>
+                </div>
+
+                <form id="joinForm" onsubmit="handleJoinSession(event)" class="join-form">
+                    <div class="input-group">
+                        <label for="joinCodeInput">SESSION ACCESS CODE</label>
+                        <input
+                            type="text"
+                            id="joinCodeInput"
+                            class="code-entry-input"
+                            maxlength="7"
+                            placeholder="E.G. K7M3P9"
+                            autocomplete="off"
+                            spellcheck="false"
+                            required
+                        >
+                    </div>
+                    <div id="joinError" class="error-badge hidden"></div>
+                    <button type="submit" id="joinSessionBtn" class="btn-secondary btn-lg full-width">
+                        Enter Session Room &rarr;
+                    </button>
+                </form>
+
+                <!-- Recent Sessions in This Browser -->
+                <div id="recentSessionsBox" class="recent-box hidden">
+                    <div class="recent-title">RECENT SESSIONS ON THIS DEVICE</div>
+                    <div id="recentSessionsList" class="recent-chips"></div>
+                </div>
+
+                <div class="info-callout">
+                    <strong>How access works:</strong> Every room is protected by an unguessable 6-character alphanumeric code with Cloudflare edge rate limiting. Only people with your code or direct QR link can view or download what is inside.
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <!-- SESSION WORKSPACE VIEW -->
+    <main class="container hidden" id="sessionView">
+
+        <!-- Session Banner -->
+        <section class="session-banner">
+            <div class="session-code-block">
+                <span class="cred-label">SESSION ACCESS CODE</span>
+                <div class="code-display-row">
+                    <span id="sessionCodeDisplay" class="session-code-big">------</span>
+                    <button class="btn-primary btn-sm" onclick="copyText(state.code, 'Session code copied!')">
+                        Copy Code
+                    </button>
+                    <button class="btn-secondary btn-sm" onclick="copyShareLink()">
+                        Copy Link
+                    </button>
+                </div>
+                <div class="session-meta-row">
+                    <span id="sessionRoleBadge" class="role-badge">HOST</span>
+                    <span id="sessionExpiryText" class="meta-item">Expires in --</span>
+                    <span class="meta-item sync-indicator"><span class="pulse-dot"></span> Live Sync</span>
+                </div>
+            </div>
+
+            <div class="session-controls-block">
+                <div id="hostSettingsBar" class="host-controls hidden">
+                    <label class="toggle-chip" title="Toggle whether guests with the code can upload files or post clipboard snippets">
+                        <input type="checkbox" id="hostGuestEditToggle" onchange="toggleGuestEdits(this.checked)">
+                        <span>Guests can upload &amp; paste</span>
+                    </label>
+                    <button class="btn-danger btn-sm" onclick="destroySession()">
+                        End &amp; Delete Session
+                    </button>
+                </div>
+                <div id="readOnlyNotice" class="readonly-pill hidden">
+                    View-only room (Host disabled guest edits)
+                </div>
+            </div>
+        </section>
+
+        <!-- Mobile Tab Switcher (Desktop shows both panels side-by-side) -->
+        <div class="mobile-tabs">
+            <button class="tab-btn active" id="tabFilesBtn" onclick="switchMobileTab('files')">
+                Files (<span id="tabFileCount">0</span>)
+            </button>
+            <button class="tab-btn" id="tabClipboardBtn" onclick="switchMobileTab('clipboard')">
+                Clipboard (<span id="tabClipCount">0</span>)
+            </button>
+        </div>
+
+        <!-- Dual Workspace: Files + Clipboard -->
+        <div class="workspace-grid">
+
+            <!-- FILES PANEL -->
+            <section class="panel-card workspace-panel" id="filesPanel">
+                <div class="panel-header">
+                    <div>
+                        <h2>Files <span class="count-pill" id="fileCountPill">0</span></h2>
+                        <p class="subtle-text" id="totalSizeLabel">0 B total in this session</p>
+                    </div>
+                    <button id="downloadAllBtn" class="btn-secondary btn-sm hidden" onclick="downloadAllZip()">
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                            <polyline points="7 10 12 15 17 10"></polyline>
+                            <line x1="12" y1="15" x2="12" y2="3"></line>
+                        </svg>
+                        Download All (.zip)
+                    </button>
+                </div>
+
+                <!-- Upload Dropzone inside Session -->
+                <div class="dropzone dropzone-compact" id="sessionDropzone">
+                    <input type="file" id="sessionFileInput" multiple hidden>
+                    <div class="dropzone-content">
+                        <p class="drop-title">Drop more files here or <span class="highlight-text">browse to upload</span></p>
+                    </div>
+                </div>
+
+                <div id="sessionUploadProgress" class="progress-wrap hidden">
+                    <div class="progress-track"><div id="sessionProgressBar" class="progress-fill"></div></div>
+                    <span id="sessionProgressText" class="subtle-text">Uploading...</span>
+                </div>
+
+                <div id="sessionFilesList" class="items-list">
+                    <div class="empty-state">No files uploaded to this session yet.</div>
+                </div>
+            </section>
+
+            <!-- CLIPBOARD PANEL -->
+            <section class="panel-card workspace-panel mobile-hidden" id="clipboardPanel">
+                <div class="panel-header">
+                    <div>
+                        <h2>Shared Clipboard <span class="count-pill" id="clipCountPill">0</span></h2>
+                        <p class="subtle-text">Paste text, links, or code snippets to copy on any device</p>
+                    </div>
+                </div>
+
+                <div id="clipboardComposer" class="clipboard-composer">
+                    <textarea id="sessionClipboardInput" rows="3" placeholder="Paste text, URL, OTP, or code snippet... (Ctrl+Enter to send)"></textarea>
+                    <div class="composer-actions">
+                        <button type="button" class="btn-secondary btn-sm" onclick="pasteIntoElement('sessionClipboardInput')">
+                            Paste from Device
+                        </button>
+                        <button type="button" class="btn-primary btn-sm" id="addClipBtn" onclick="addClipboardSnippet()">
+                            Push to Clipboard
+                        </button>
+                    </div>
+                </div>
+
+                <div id="sessionClipboardList" class="items-list">
+                    <div class="empty-state">Clipboard is empty. Paste text above to share it with everyone in this session.</div>
+                </div>
+            </section>
+
+        </div>
+    </main>
+
+    <!-- QR & SHARE MODAL -->
+    <div id="qrModal" class="modal hidden" onclick="if(event.target === this) closeQrModal()">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3>Share Session <span id="qrModalCode" class="mono-accent"></span></h3>
+                <button class="btn-icon-subtle" onclick="closeQrModal()">&times;</button>
+            </div>
+            <p class="subtle-text" style="margin-bottom:14px;">Scan this QR code with a phone camera to jump straight into the session without typing the code.</p>
+            <div id="qrContainer" class="qr-box"></div>
+            <div class="share-url-row">
+                <input type="text" id="qrShareUrlInput" readonly>
+                <button class="btn-primary btn-sm" onclick="copyText(document.getElementById('qrShareUrlInput').value, 'Share link copied!')">Copy</button>
+            </div>
+            <p id="qrNetworkHint" class="subtle-text" style="margin-top:10px;font-size:0.78rem;"></p>
+        </div>
+    </div>
+
+    <!-- FILE PREVIEW MODAL -->
+    <div id="previewModal" class="modal hidden" onclick="if(event.target === this) closePreviewModal()">
+        <div class="modal-card modal-wide">
+            <div class="modal-header">
+                <h3 id="previewFileName">Preview</h3>
+                <div style="display:flex;gap:8px;align-items:center;">
+                    <a id="previewDownloadBtn" class="btn-primary btn-sm" download>Download</a>
+                    <button class="btn-icon-subtle" onclick="closePreviewModal()">&times;</button>
+                </div>
+            </div>
+            <div id="previewBody" class="preview-body"></div>
+        </div>
+    </div>
+
+    <!-- TOAST -->
+    <div id="toast" class="toast hidden"></div>
+
+    <script src="/app.js"></script>
+</body>
+</html>
