@@ -1,34 +1,29 @@
 :root {
-    /* Option A (Default): Warm Off-White Paper + Near-Black Ink + Electric Acid */
+    /* Light Theme (Default): Warm Off-White Paper + Near-Black Ink + Electric Acid */
     --bg: #efeae0;
     --surface: #f7f4ed;
     --surface-raised: #ffffff;
+    --drop-hover-bg: #fffdf5;
     --ink: #111111;
     --ink-muted: #524f47;
+    --divider: rgba(17, 17, 17, 0.22);
+    --border-color: #111111;
+    --shadow-color: #111111;
     --accent: #d7ff3a;
     --accent-ink: #111111;
+    --btn-primary-bg: #111111;
+    --btn-primary-ink: #efeae0;
+    --ticker-bg: #111111;
+    --ticker-ink: #efeae0;
     --danger: #d92d20;
     --danger-bg: #fee4e2;
+    --danger-ink: #912018;
     --tile-empty-bg: #1a1a1a;
     --tile-empty-ink: #7a766d;
     --tile-filled-bg: #d7ff3a;
     --tile-filled-ink: #111111;
-
-    /* Option B (Uncomment these 10 lines to switch to Dark Editorial + Signal Orange):
-    --bg: #0c0c0c;
-    --surface: #161616;
-    --surface-raised: #1e1e1e;
-    --ink: #f4f1ea;
-    --ink-muted: #a6a198;
-    --accent: #ff5b1f;
-    --accent-ink: #111111;
-    --danger: #ff6b6b;
-    --danger-bg: #361313;
-    --tile-empty-bg: #1f1f1f;
-    --tile-empty-ink: #66635c;
-    --tile-filled-bg: #ff5b1f;
-    --tile-filled-ink: #111111;
-    */
+    --modal-backdrop: rgba(17, 17, 17, 0.72);
+    --check-accent: #111111;
 
     --display: 'Bricolage Grotesque', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -42,9 +37,37 @@
     --s-6: 96px;
 
     --radius: 2px;
-    --border: 2px solid var(--ink);
-    --shadow-sm: 3px 3px 0 var(--ink);
-    --shadow-md: 5px 5px 0 var(--ink);
+    --border: 2px solid var(--border-color);
+    --shadow-sm: 3px 3px 0 var(--shadow-color);
+    --shadow-md: 5px 5px 0 var(--shadow-color);
+}
+
+:root[data-theme="dark"] {
+    /* Dark Theme: Matte Charcoal Editorial + Off-White Type + Electric Acid */
+    --bg: #0c0c0c;
+    --surface: #151513;
+    --surface-raised: #1d1d1a;
+    --drop-hover-bg: #252521;
+    --ink: #f4f1ea;
+    --ink-muted: #b0aba0;
+    --divider: rgba(244, 241, 234, 0.22);
+    --border-color: #545047;
+    --shadow-color: #000000;
+    --accent: #d7ff3a;
+    --accent-ink: #111111;
+    --btn-primary-bg: #f4f1ea;
+    --btn-primary-ink: #111111;
+    --ticker-bg: #171715;
+    --ticker-ink: #f4f1ea;
+    --danger: #f97066;
+    --danger-bg: #3b1414;
+    --danger-ink: #fecaca;
+    --tile-empty-bg: #111110;
+    --tile-empty-ink: #7a756b;
+    --tile-filled-bg: #d7ff3a;
+    --tile-filled-ink: #111111;
+    --modal-backdrop: rgba(0, 0, 0, 0.8);
+    --check-accent: #d7ff3a;
 }
 
 *, *::before, *::after {
@@ -169,10 +192,36 @@ body {
     letter-spacing: -0.01em;
 }
 
+.nav-right {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+}
+
 .nav-actions {
     display: flex;
     align-items: center;
     gap: var(--s-2);
+}
+
+.theme-toggle {
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.theme-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+:root[data-theme="dark"] .btn-accent,
+:root[data-theme="dark"] .flap-tile.is-filled {
+    border-color: var(--ink);
+}
+
+:root[data-theme="dark"] .grain-overlay {
+    opacity: 0.035;
 }
 
 /* ---------------- Quiet Ticker Marquee ---------------- */
@@ -180,8 +229,8 @@ body {
     overflow: hidden;
     white-space: nowrap;
     border-bottom: var(--border);
-    background: var(--ink);
-    color: var(--bg);
+    background: var(--ticker-bg);
+    color: var(--ticker-ink);
     padding: 6px 0;
     font-family: var(--mono);
     font-size: 0.72rem;
@@ -463,7 +512,7 @@ body {
 .plain-security-note {
     margin-top: var(--s-3);
     padding-top: var(--s-3);
-    border-top: 1px solid rgba(17, 17, 17, 0.2);
+    border-top: 1px solid var(--divider);
     font-size: 0.84rem;
     color: var(--ink-muted);
 }
@@ -471,7 +520,7 @@ body {
 .recent-strip {
     margin-top: var(--s-3);
     padding-top: var(--s-3);
-    border-top: 1px solid rgba(17, 17, 17, 0.2);
+    border-top: 1px solid var(--divider);
 }
 
 .recent-chips {
@@ -489,17 +538,18 @@ body {
     background: var(--bg);
     color: var(--ink);
     border: var(--border);
-    box-shadow: 2px 2px 0 var(--ink);
+    box-shadow: 2px 2px 0 var(--shadow-color);
 }
 
 .recent-chip:hover {
     background: var(--accent);
+    color: var(--accent-ink);
 }
 
 /* ---------------- Bold Dropzone ---------------- */
 .dropzone {
     background: var(--surface-raised);
-    border: 2px dashed var(--ink);
+    border: 2px dashed var(--border-color);
     border-radius: var(--radius);
     padding: var(--s-4) var(--s-3);
     text-align: left;
@@ -509,15 +559,22 @@ body {
 }
 
 .dropzone:hover {
-    background: #fffdf5;
+    background: var(--drop-hover-bg);
     border-style: solid;
 }
 
 .dropzone.drag-over {
     background: var(--accent);
     border-style: solid;
+    border-color: var(--accent-ink);
     transform: scale(1.012);
     box-shadow: var(--shadow-sm);
+}
+
+.dropzone.drag-over .drop-verb,
+.dropzone.drag-over .drop-sub,
+.dropzone.drag-over .underline-link {
+    color: var(--accent-ink);
 }
 
 .dropzone-compact {
@@ -655,7 +712,7 @@ textarea {
 .check-pair input {
     width: 18px;
     height: 18px;
-    accent-color: var(--ink);
+    accent-color: var(--check-accent);
     cursor: pointer;
 }
 
@@ -675,8 +732,8 @@ button, .btn-primary, .btn-accent, .btn-secondary, .btn-danger {
 }
 
 .btn-primary {
-    background: var(--ink);
-    color: var(--bg);
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-ink);
     box-shadow: var(--shadow-sm);
     padding: 10px 18px;
     font-size: 0.95rem;
@@ -716,7 +773,7 @@ button:not(:disabled):active,
 .btn-secondary:active,
 .btn-danger:active {
     transform: translate(2px, 2px);
-    box-shadow: 1px 1px 0 var(--ink);
+    box-shadow: 1px 1px 0 var(--shadow-color);
 }
 
 button:disabled {
@@ -744,7 +801,7 @@ button:disabled {
     color: var(--ink);
     font-family: var(--mono);
     font-size: 1rem;
-    box-shadow: 2px 2px 0 var(--ink);
+    box-shadow: 2px 2px 0 var(--shadow-color);
 }
 
 .btn-icon-close {
@@ -753,14 +810,14 @@ button:disabled {
     background: var(--bg);
     color: var(--ink);
     font-size: 1.25rem;
-    box-shadow: 2px 2px 0 var(--ink);
+    box-shadow: 2px 2px 0 var(--shadow-color);
 }
 
 /* Error & Progress */
 .error-banner {
     background: var(--danger-bg);
     border: 2px solid var(--danger);
-    color: #912018;
+    color: var(--danger-ink);
     padding: 10px 14px;
     font-weight: 600;
     font-size: 0.9rem;
@@ -841,7 +898,8 @@ button:disabled {
     font-size: 0.74rem;
     font-weight: 800;
     padding: 2px 8px;
-    background: var(--ink);
+    background: var(--ticker-bg);
+    border: 1.5px solid var(--accent);
     color: var(--accent);
     animation: popFlash 0.35s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -879,7 +937,7 @@ button:disabled {
 
 .expiry-readout {
     background: var(--bg);
-    border: 1.5px solid var(--ink);
+    border: 1.5px solid var(--border-color);
     padding: 3px 8px;
 }
 
@@ -893,7 +951,8 @@ button:disabled {
 .live-square {
     width: 8px;
     height: 8px;
-    background: var(--ink);
+    background: var(--accent);
+    border: 1.5px solid var(--border-color);
     display: inline-block;
 }
 
@@ -964,7 +1023,7 @@ button:disabled {
 
 .empty-state {
     padding: var(--s-4) var(--s-3);
-    border: 1.5px dashed rgba(17, 17, 17, 0.35);
+    border: 1.5px dashed var(--divider);
     background: var(--surface-raised);
     color: var(--ink-muted);
     font-size: 0.92rem;
@@ -996,7 +1055,8 @@ button:disabled {
     padding: 5px 7px;
     min-width: 44px;
     text-align: center;
-    background: var(--ink);
+    background: var(--ticker-bg);
+    border: 1.5px solid var(--border-color);
     color: var(--accent);
     flex-shrink: 0;
 }
@@ -1062,7 +1122,7 @@ button:disabled {
     font-size: 0.88rem;
     color: var(--ink);
     background: var(--bg);
-    border: 1.5px solid var(--ink);
+    border: 1.5px solid var(--border-color);
     padding: 10px 12px;
     white-space: pre-wrap;
     word-break: break-word;
@@ -1083,18 +1143,19 @@ button:disabled {
     background: var(--surface);
     color: var(--ink);
     border: var(--border);
-    box-shadow: 2px 2px 0 var(--ink);
+    box-shadow: 2px 2px 0 var(--shadow-color);
 }
 
 .tab-btn.active {
     background: var(--accent);
+    color: var(--accent-ink);
 }
 
 /* Modals */
 .modal {
     position: fixed;
     inset: 0;
-    background: rgba(17, 17, 17, 0.72);
+    background: var(--modal-backdrop);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1105,7 +1166,7 @@ button:disabled {
 .modal-card {
     background: var(--surface);
     border: var(--border);
-    box-shadow: 8px 8px 0 var(--ink);
+    box-shadow: 8px 8px 0 var(--shadow-color);
     padding: var(--s-4);
     width: 100%;
     max-width: 440px;
@@ -1124,8 +1185,9 @@ button:disabled {
 .mono-tag {
     font-family: var(--mono);
     background: var(--accent);
+    color: var(--accent-ink);
     padding: 1px 6px;
-    border: 1.5px solid var(--ink);
+    border: 1.5px solid var(--border-color);
 }
 
 .qr-box {
@@ -1159,14 +1221,14 @@ button:disabled {
     position: fixed;
     bottom: 20px;
     right: 20px;
-    background: var(--ink);
+    background: var(--ticker-bg);
     color: var(--accent);
     border: 2px solid var(--accent);
     font-family: var(--mono);
     font-weight: 700;
     font-size: 0.86rem;
     padding: 10px 16px;
-    box-shadow: 4px 4px 0 rgba(17, 17, 17, 0.35);
+    box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.45);
     z-index: 100;
     animation: popFlash 0.2s ease-out;
 }

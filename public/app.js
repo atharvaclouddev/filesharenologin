@@ -1,6 +1,10 @@
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CREATOR_TOKENS_KEY = 'codeshare_creator_tokens';
 const RECENT_SESSIONS_KEY = 'codeshare_recent_sessions';
+const THEME_STORAGE_KEY = 'codeshare_theme';
+
+const SUN_ICON_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"><circle cx="12" cy="12" r="4"></circle><line x1="12" y1="2" x2="12" y2="5"></line><line x1="12" y1="19" x2="12" y2="22"></line><line x1="2" y1="12" x2="5" y2="12"></line><line x1="19" y1="12" x2="22" y2="12"></line><line x1="4.9" y1="4.9" x2="7.1" y2="7.1"></line><line x1="16.9" y1="16.9" x2="19.1" y2="19.1"></line><line x1="16.9" y1="7.1" x2="19.1" y2="4.9"></line><line x1="4.9" y1="19.1" x2="7.1" y2="16.9"></line></svg>';
+const MOON_ICON_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"></path></svg>';
 
 const state = {
     code: null,
@@ -24,6 +28,8 @@ const prefersReducedMotion = () =>
 // ----------------- Boot & Init -----------------
 
 document.addEventListener('DOMContentLoaded', async () => {
+    syncThemeUI(document.documentElement.getAttribute('data-theme') || 'light');
+
     setupDropzone('createDropzone', 'createFileInput', 'createDropTitle', 'Drop files here', (files) => {
         for (const f of files) {
             state.queuedFiles.push(f);
@@ -59,6 +65,36 @@ document.addEventListener('DOMContentLoaded', async () => {
         enterSessionWorkspace(initialCode);
     }
 });
+
+// ----------------- Theme Toggle (Light / Dark) -----------------
+
+function syncThemeUI(theme) {
+    const isDark = theme === 'dark';
+    const btn = document.getElementById('themeToggleBtn');
+    const iconEl = document.getElementById('themeToggleIcon');
+    const textEl = document.getElementById('themeToggleText');
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+
+    if (iconEl) iconEl.innerHTML = isDark ? SUN_ICON_SVG : MOON_ICON_SVG;
+    if (textEl) textEl.textContent = isDark ? 'Light' : 'Dark';
+    if (btn) {
+        btn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+        btn.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme');
+    }
+    if (metaTheme) metaTheme.setAttribute('content', isDark ? '#0c0c0c' : '#111111');
+}
+
+function toggleTheme() {
+    const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+    const next = current === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try {
+        localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+        // ignore storage restrictions
+    }
+    syncThemeUI(next);
+}
 
 // ----------------- Split-Flap Tiles Engine -----------------
 

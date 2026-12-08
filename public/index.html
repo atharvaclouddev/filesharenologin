@@ -16,6 +16,18 @@
     <meta property="og:image" content="/og-image.png">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:image" content="/og-image.png">
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('codeshare_theme');
+                var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                var theme = (saved === 'dark' || saved === 'light') ? saved : (prefersDark ? 'dark' : 'light');
+                document.documentElement.setAttribute('data-theme', theme);
+            } catch (e) {
+                document.documentElement.setAttribute('data-theme', 'light');
+            }
+        })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
@@ -39,12 +51,18 @@
 
         <p class="nav-line">No account. No password. Gone in 24 hours.</p>
 
-        <div class="nav-actions" id="navSessionActions" style="display:none;">
-            <button type="button" class="btn-secondary btn-sm" onclick="openQrModal()">
-                Share / QR
-            </button>
-            <button type="button" class="btn-secondary btn-sm" onclick="leaveSession()">
-                Leave Room
+        <div class="nav-right">
+            <div class="nav-actions" id="navSessionActions" style="display:none;">
+                <button type="button" class="btn-secondary btn-sm" onclick="openQrModal()">
+                    Share / QR
+                </button>
+                <button type="button" class="btn-secondary btn-sm" onclick="leaveSession()">
+                    Leave Room
+                </button>
+            </div>
+            <button type="button" id="themeToggleBtn" class="btn-secondary btn-sm theme-toggle" onclick="toggleTheme()" aria-label="Switch color theme" aria-pressed="false">
+                <span class="theme-icon" id="themeToggleIcon" aria-hidden="true"></span>
+                <span id="themeToggleText">Dark</span>
             </button>
         </div>
     </header>
