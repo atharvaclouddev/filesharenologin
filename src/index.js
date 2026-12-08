@@ -96,9 +96,30 @@ async function storeFileBytesToRoom(env, roomStub, creatorHeaders, allocatedName
   }
 
   const reader = bodyStream.getReader();
-  let buffer = new Uint8Array(0);
+  let pendingParts = [];
+  let pendingLen = 0;
   let chunkIdx = 0;
   let totalBytes = 0;
+
+  const takeBytes = (count) => {
+    const out = new Uint8Array(count);
+    let offset = 0;
+    while (offset < count && pendingParts.length > 0) {
+      const head = pendingParts[0];
+      const need = count - offset;
+      if (head.length <= need) {
+        out.set(head, offset);
+        offset += head.length;
+        pendingParts.shift();
+      } else {
+        out.set(head.subarray(0, need), offset);
+        pendingParts[0] = head.subarray(need);
+        offset += need;
+      }
+    }
+    pendingLen -= count;
+    return out;
+  };
 
   const flushChunk = async (bytes) => {
     const res = await roomStub.fetch(
@@ -128,19 +149,16 @@ async function storeFileBytesToRoom(env, roomStub, creatorHeaders, allocatedName
       );
     }
 
-    const merged = new Uint8Array(buffer.length + value.length);
-    merged.set(buffer, 0);
-    merged.set(value, buffer.length);
-    buffer = merged;
+    pendingParts.push(value);
+    pendingLen += value.length;
 
-    while (buffer.length >= SQLITE_CHUNK_SIZE) {
-      await flushChunk(buffer.slice(0, SQLITE_CHUNK_SIZE));
-      buffer = buffer.slice(SQLITE_CHUNK_SIZE);
+    while (pendingLen >= SQLITE_CHUNK_SIZE) {
+      await flushChunk(takeBytes(SQLITE_CHUNK_SIZE));
     }
   }
 
-  if (buffer.length > 0 || chunkIdx === 0) {
-    await flushChunk(buffer);
+  if (pendingLen > 0 || chunkIdx === 0) {
+    await flushChunk(takeBytes(pendingLen));
   }
 
   return roomStub.fetch("https://do/files/commit-inline", {

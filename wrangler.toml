@@ -9,14 +9,15 @@ binding = "ASSETS"
 not_found_handling = "none"
 run_worker_first = ["/s/*", "/api/*"]
 
-# Optional R2 bucket for large files (up to GBs via multipart upload).
-# First enable R2 in Cloudflare Dashboard, then run:
-#   npx wrangler r2 bucket create codeshare-files
-# If you do NOT want to enable R2, comment out the [[r2_buckets]] block below;
-# CodeShare will automatically store files (up to 25 MB each) in Durable Object SQLite.
-[[r2_buckets]]
-binding = "BUCKET"
-bucket_name = "codeshare-files"
+# Optional R2 bucket for large files (up to 5 GB via multipart upload).
+# R2 requires enabling R2 in Cloudflare Dashboard first.
+# Out of the box (no R2 needed), CodeShare stores files (up to 25 MB each)
+# directly inside Durable Object SQLite on the Workers Free Plan.
+# To switch to R2 later: enable R2 in Dashboard, run `npx wrangler r2 bucket create codeshare-files`,
+# and uncomment the 3 lines below:
+# [[r2_buckets]]
+# binding = "BUCKET"
+# bucket_name = "codeshare-files"
 
 [[durable_objects.bindings]]
 name = "SESSION_ROOM"
